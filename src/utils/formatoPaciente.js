@@ -1,4 +1,4 @@
-import { nombrePropio, nombrePropioEnEdicion } from "./registroExpress";
+import { nombrePropio, nombrePropioEnEdicion } from "./registroExpress.js";
 
 /** Capitalización legible para registro y presentación, sin afectar la búsqueda normalizada. */
 export function formatoNombre(valor) {

@@ -4,11 +4,13 @@ import { collection, onSnapshot, doc, updateDoc } from "../utils/backendJornada"
 import { db } from "../firebase";
 import ProsilodBanner from "../components/ProsilodBanner";
 import { useAuth } from "../context/AuthContext.jsx";
-import { formatoNombre, formatoCedula, nombreParaBusqueda } from "../utils/formatoPaciente";
+import { formatoNombre, formatoCedula } from "../utils/formatoPaciente";
+import { buscarPacientesParaTacto, paginaPacientesParaTacto } from "../utils/busquedaTacto";
 
 export default function Tacto() {
   const [pacientes, setPacientes] = useState([]);
   const [busqueda, setBusqueda] = useState("");
+  const [paginaSolicitada, setPaginaSolicitada] = useState(0);
   const [seleccionado, setSeleccionado] = useState(null);
   const [guardando, setGuardando] = useState(false);
   const [mensaje, setMensaje] = useState("");
@@ -30,32 +32,19 @@ export default function Tacto() {
   const [cargandoLista,setCargandoLista]=useState(true);
   // Recepción y evaluación funcionan en teléfonos distintos.
   useEffect(() => {
-    setPacientes([]);setCargandoLista(true);
-    return onSnapshot(collection(db,"pacientes"),snap=>{
+    setPacientes([]);setCargandoLista(true);setErrorLista("");setPaginaSolicitada(0);
+    return onSnapshot(collection(db,"pacientes"),{includeMetadataChanges:true},snap=>{
       if(snap.metadata?.fromCache||snap.metadata?.hasPendingWrites){setCargandoLista(false);setErrorLista("Conexión sin confirmar; los nuevos registros podrían no aparecer.");return;}
       setPacientes(snap.docs.map(d=>({...d.data(),id:d.id})));
       setCargandoLista(false);setErrorLista("");
     },()=>{setPacientes([]);setCargandoLista(false);setErrorLista("No se pudo consultar la lista. Comprueba conexión y acceso de tu hospital.");});
   },[user?.uid]);
 
-  // Filtrar por nombre o cédula
-  const pacientesFiltrados = useMemo(() => {
-    const term = busqueda.trim();
-    if (!term) return pacientes;
-    const termNombre = nombreParaBusqueda(term);
-    const termDigitos = formatoCedula(term);
-    return pacientes.filter((p) => {
-      const nombreTexto = p.nombreCompleto ?? p.nombre ?? "";
-      const nombreBusqueda = nombreParaBusqueda(nombreTexto);
-      const cedula = formatoCedula(p.cedula);
-      const coincideNombre =
-        nombreBusqueda.includes(termNombre) ||
-        (termNombre.length > 0 && termNombre.split(/\s+/).every((palabra) => nombreBusqueda.includes(palabra)));
-      const coincideCedula = termDigitos.length > 0 && cedula.includes(termDigitos);
-      return coincideNombre || coincideCedula;
-    });
-  }, [pacientes, busqueda]);
-
+  const pacientesFiltrados = useMemo(
+    () => buscarPacientesParaTacto(pacientes, busqueda),
+    [pacientes, busqueda],
+  );
+  const { pagina, totalPaginas, registros } = paginaPacientesParaTacto(pacientesFiltrados, paginaSolicitada);
 
   const seleccionarPaciente = (paciente) => {
 
@@ -147,9 +136,10 @@ export default function Tacto() {
           <input
             className="search-input"
             type="text"
+            aria-label="Buscar paciente por nombre o cédula"
             placeholder="Nombre o cédula..."
             value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
+            onChange={(e) => { setBusqueda(e.target.value); setPaginaSolicitada(0); }}
           />
         </div>
 
@@ -165,7 +155,7 @@ export default function Tacto() {
               </tr>
             </thead>
             <tbody>
-              {pacientesFiltrados.map((p) => (
+              {registros.map((p) => (
                 <tr key={p.id}>
                   <td>{formatoNombre(p.nombreCompleto)}</td>
                   <td>{formatoCedula(p.cedula)}</td>
@@ -182,7 +172,7 @@ export default function Tacto() {
                 </tr>
               ))}
 
-              {pacientesFiltrados.length === 0 && (
+              {!cargandoLista && !errorLista && pacientesFiltrados.length === 0 && (
                 <tr>
                   <td colSpan={4}>No se encontraron pacientes.</td>
                 </tr>
@@ -190,6 +180,15 @@ export default function Tacto() {
             </tbody>
           </table>
         </div>
+        {totalPaginas > 1 && (
+          <nav aria-label="Páginas de pacientes" style={{display:"flex",gap:"0.75rem",alignItems:"center",flexWrap:"wrap",padding:"0.75rem"}}>
+            <button className="badge-pill" type="button" disabled={pagina === 0}
+              onClick={() => setPaginaSolicitada(pagina - 1)}>Anterior</button>
+            <span>Página {pagina + 1} de {totalPaginas} · {pacientesFiltrados.length} fichas</span>
+            <button className="badge-pill" type="button" disabled={pagina + 1 >= totalPaginas}
+              onClick={() => setPaginaSolicitada(pagina + 1)}>Siguiente</button>
+          </nav>
+        )}
       </div>
 
       {/* Formulario de evaluación */}
