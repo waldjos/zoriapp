@@ -1,7 +1,7 @@
 // src/pages/Home.jsx
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { collection, onSnapshot } from "../utils/backendJornada";
+import { collection, getDocsFromServer } from "../utils/backendJornada";
 import { db } from "../firebase";
 import { useAuth } from "../context/AuthContext";
 import { formatoNombre, formatoCedula, nombreParaBusqueda } from "../utils/formatoPaciente";
@@ -37,7 +37,17 @@ export default function Home() {
     sinDato: 0,
   });
   const [pacientesList, setPacientesList] = useState([]);
-  const [cargandoStats, setCargandoStats] = useState(true);
+  const [cargandoStats, setCargandoStats] = useState(false);
+  const [fechaStats, setFechaStats] = useState(null);
+  const [errorStats, setErrorStats] = useState("");
+  const solicitudStats = useRef(0);
+  const enCursoStats = useRef(false);
+  const uid = user?.uid;
+  useEffect(() => {
+    setFechaStats(null); setErrorStats(""); setCargandoStats(false); setPacientesList([]);
+    setShowModalEntregados(false);
+    return () => { solicitudStats.current++; enCursoStats.current = false; };
+  }, [uid]);
   const [showModalEntregados, setShowModalEntregados] = useState(false);
   const [busquedaEntregados, setBusquedaEntregados] = useState("");
 
@@ -167,74 +177,75 @@ export default function Home() {
     doc.save(`pacientes_completo_${new Date().toISOString().slice(0, 10)}.pdf`);
   };
 
-  // Suscripción en tiempo real para que el listado y las estadísticas se actualicen al confirmar entrega
-  useEffect(() => {
-    if (!user) return;
-    setCargandoStats(true);
-    const unsubscribe = onSnapshot(
-      collection(db, "pacientes"),
-      (snap) => {
-        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p) => filtroJornada(p, "2026"));
-        setPacientesList(list);
-        const atendidos = list.filter((p) => p.tacto).length;
-        const entregados = list.filter((p) => p.entregaResultados === "entregado").length;
-        const pendientesRetiro = list.filter((p) => p.tacto && p.entregaResultados !== "entregado").length;
-        setStats({ atendidos, entregados, pendientesRetiro });
+  // Inicio no consulta expedientes. Los informes completos se solicitan una vez,
+  // solo mediante un botón, y reutilizan esa misma copia para Excel, PDF y entrega.
+  const cargarInformes = async () => {
+    if (!uid || enCursoStats.current) return;
+    enCursoStats.current = true;
+    const solicitud = ++solicitudStats.current;
+    setCargandoStats(true); setErrorStats("");
+    try {
+      const snap = await getDocsFromServer(collection(db, "pacientes"));
+      if (solicitud !== solicitudStats.current) return;
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p) => filtroJornada(p, "2026"));
+      setPacientesList(list);
+      const atendidos = list.filter((p) => p.tacto).length;
+      const entregados = list.filter((p) => p.entregaResultados === "entregado").length;
+      const pendientesRetiro = list.filter((p) => p.tacto && p.entregaResultados !== "entregado").length;
+      setStats({ atendidos, entregados, pendientesRetiro });
 
-        // Clasificación de riesgo por PSA para el dashboard principal
-        const riesgoCounts = {
-          sinRiesgo: 0,
-          intermedio: 0,
-          alto: 0,
-          sinDato: 0,
-        };
+      // Clasificación de riesgo por PSA para el dashboard principal
+      const riesgoCounts = {
+        sinRiesgo: 0,
+        intermedio: 0,
+        alto: 0,
+        sinDato: 0,
+      };
 
-        list.forEach((p) => {
-          const categoria = getPSARiskCategory(p.psaTotal, p.psaLibre);
-          if (!categoria) {
-            riesgoCounts.sinDato += 1;
-            return;
-          }
-          if (categoria === "sin_riesgo") riesgoCounts.sinRiesgo += 1;
-          else if (categoria === "riesgo_intermedio") riesgoCounts.intermedio += 1;
-          else if (categoria === "alto_riesgo") riesgoCounts.alto += 1;
-        });
+      list.forEach((p) => {
+        const categoria = getPSARiskCategory(p.psaTotal, p.psaLibre);
+        if (!categoria) {
+          riesgoCounts.sinDato += 1;
+          return;
+        }
+        if (categoria === "sin_riesgo") riesgoCounts.sinRiesgo += 1;
+        else if (categoria === "riesgo_intermedio") riesgoCounts.intermedio += 1;
+        else if (categoria === "alto_riesgo") riesgoCounts.alto += 1;
+      });
 
-        setRiesgoStats(riesgoCounts);
+      setRiesgoStats(riesgoCounts);
 
-        // Clasificación de hallazgos de tacto rectal
-        const tactoCounts = {
-          sinRiesgo: 0,
-          intermedio: 0,
-          alto: 0,
-          sinDato: 0,
-        };
+      // Clasificación de hallazgos de tacto rectal
+      const tactoCounts = {
+        sinRiesgo: 0,
+        intermedio: 0,
+        alto: 0,
+        sinDato: 0,
+      };
 
-        list.forEach((p) => {
-          if (!p.tacto) {
-            tactoCounts.sinDato += 1;
-            return;
-          }
-          const categoria = getTactoRiskCategory(p.tacto);
-          if (!categoria) {
-            tactoCounts.sinDato += 1;
-            return;
-          }
-          if (categoria === "sin_riesgo") tactoCounts.sinRiesgo += 1;
-          else if (categoria === "riesgo_intermedio") tactoCounts.intermedio += 1;
-          else if (categoria === "alto_riesgo") tactoCounts.alto += 1;
-        });
+      list.forEach((p) => {
+        if (!p.tacto) {
+          tactoCounts.sinDato += 1;
+          return;
+        }
+        const categoria = getTactoRiskCategory(p.tacto);
+        if (!categoria) {
+          tactoCounts.sinDato += 1;
+          return;
+        }
+        if (categoria === "sin_riesgo") tactoCounts.sinRiesgo += 1;
+        else if (categoria === "riesgo_intermedio") tactoCounts.intermedio += 1;
+        else if (categoria === "alto_riesgo") tactoCounts.alto += 1;
+      });
 
-        setTactoStats(tactoCounts);
-        setCargandoStats(false);
-      },
-      (err) => {
-        console.error("Error cargando pacientes en Home:", err);
-        setCargandoStats(false);
-      }
-    );
-    return () => unsubscribe();
-  }, [user]);
+      setTactoStats(tactoCounts);
+      setFechaStats(new Date());
+    } catch {
+      if (solicitud === solicitudStats.current) setErrorStats("No se pudieron actualizar los informes. Comprueba conexión y permisos.");
+    } finally {
+      if (solicitud === solicitudStats.current) { enCursoStats.current = false; setCargandoStats(false); }
+    }
+  };
 
   const pacientesEntregados = pacientesList.filter((p) => p.entregaResultados === "entregado");
   const pacientesEntregadosFiltrados = busquedaEntregados.trim()
@@ -267,6 +278,12 @@ export default function Home() {
 
         <details className="zori-quick-advanced zori-home-reports">
           <summary>Consultar estadísticas y exportar informes</summary>
+          <p>Los informes completos usan lecturas de Firebase; conviene cargarlos solo cuando los necesites.</p>
+          <button type="button" className="home-button home-button-primary" onClick={cargarInformes} disabled={cargandoStats}>
+            {cargandoStats ? "Cargando informes…" : fechaStats ? "Actualizar informes" : "Cargar informes"}
+          </button>
+          {fechaStats && <p role="status">Informe consultado a las {fechaStats.toLocaleTimeString("es-VE")}.</p>}
+          {errorStats && <p role="alert">{errorStats}</p>}
           <div className="home-export-card" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '1rem', marginTop: '1.5rem', padding: '1.25rem', background: 'rgba(255,255,255,0.05)', borderRadius: '22px', border: '1px solid rgba(148,163,184,0.18)' }}>
           <div style={{ minWidth: '240px', flex: '1 1 360px' }}>
             <h2 style={{ margin: 0, fontSize: '1.15rem' }}>Exportar pacientes de la jornada 2026</h2>
@@ -275,10 +292,10 @@ export default function Home() {
             </p>
           </div>
           <div style={{ display: 'flex', gap: '0.85rem', flexWrap: 'wrap', alignItems: 'center' }}>
-            <button className="home-button home-button-primary" type="button" onClick={exportAllPatientsToExcel}>
+            <button className="home-button home-button-primary" type="button" disabled={!fechaStats || cargandoStats} onClick={exportAllPatientsToExcel}>
               Exportar Excel
             </button>
-            <button className="home-button" type="button" onClick={exportAllPatientsToPDF} style={{ backgroundColor: '#0f766e', color: '#fff' }}>
+            <button className="home-button" type="button" disabled={!fechaStats || cargandoStats} onClick={exportAllPatientsToPDF} style={{ backgroundColor: '#0f766e', color: '#fff' }}>
               Exportar PDF
             </button>
           </div>
@@ -289,6 +306,8 @@ export default function Home() {
           <h2 className="dashboard-title">Indicadores de la jornada 2026</h2>
           {cargandoStats ? (
             <p className="dashboard-text">Cargando estadísticas...</p>
+          ) : !fechaStats ? (
+            <p className="dashboard-text">Pulsa «Cargar informes» para consultar los indicadores.</p>
           ) : (
             <>
               <div className="dashboard-stats" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "1rem", marginTop: "0.75rem" }}>

@@ -1,18 +1,25 @@
 // src/pages/Tacto.jsx
 import { useEffect, useMemo, useState } from "react";
-import { collection, onSnapshot, doc, updateDoc } from "../utils/backendJornada";
+import { collection, onSnapshot, doc, updateDoc, enContingencia, query, where } from "../utils/backendJornada";
+import { limit } from "firebase/firestore";
 import { db } from "../firebase";
 import ProsilodBanner from "../components/ProsilodBanner";
 import { useAuth } from "../context/AuthContext.jsx";
-import { formatoNombre, formatoCedula, nombreParaBusqueda } from "../utils/formatoPaciente";
+import { formatoNombre, formatoCedula } from "../utils/formatoPaciente";
+import { buscarPacientesParaTacto, paginaPacientesParaTacto, prepararCedulaTacto, coincideCedulaTacto, tipoCedulaTacto, LIMITE_COINCIDENCIAS_TACTO } from "../utils/busquedaTacto";
 
 export default function Tacto() {
   const [pacientes, setPacientes] = useState([]);
   const [busqueda, setBusqueda] = useState("");
+  const [paginaSolicitada, setPaginaSolicitada] = useState(0);
   const [seleccionado, setSeleccionado] = useState(null);
   const [guardando, setGuardando] = useState(false);
   const [mensaje, setMensaje] = useState("");
   const { user } = useAuth();
+  const contingencia = enContingencia();
+  const [consulta, setConsulta] = useState(null);
+  const [errorEntrada, setErrorEntrada] = useState("");
+
 
   // Estado del formulario de evaluación
   const [evaluacion, setEvaluacion] = useState({
@@ -27,35 +34,63 @@ export default function Tacto() {
   });
 
   const [errorLista,setErrorLista]=useState("");
-  const [cargandoLista,setCargandoLista]=useState(true);
-  // Recepción y evaluación funcionan en teléfonos distintos.
+  const [cargandoLista,setCargandoLista]=useState(false);
+  const consultaActiva = consulta?.uid === user?.uid ? consulta : null;
   useEffect(() => {
-    setPacientes([]);setCargandoLista(true);
-    return onSnapshot(collection(db,"pacientes"),snap=>{
-      if(snap.metadata?.fromCache||snap.metadata?.hasPendingWrites){setCargandoLista(false);setErrorLista("Conexión sin confirmar; los nuevos registros podrían no aparecer.");return;}
-      setPacientes(snap.docs.map(d=>({...d.data(),id:d.id})));
-      setCargandoLista(false);setErrorLista("");
-    },()=>{setPacientes([]);setCargandoLista(false);setErrorLista("No se pudo consultar la lista. Comprueba conexión y acceso de tu hospital.");});
-  },[user?.uid]);
-
-  // Filtrar por nombre o cédula
-  const pacientesFiltrados = useMemo(() => {
-    const term = busqueda.trim();
-    if (!term) return pacientes;
-    const termNombre = nombreParaBusqueda(term);
-    const termDigitos = formatoCedula(term);
-    return pacientes.filter((p) => {
-      const nombreTexto = p.nombreCompleto ?? p.nombre ?? "";
-      const nombreBusqueda = nombreParaBusqueda(nombreTexto);
-      const cedula = formatoCedula(p.cedula);
-      const coincideNombre =
-        nombreBusqueda.includes(termNombre) ||
-        (termNombre.length > 0 && termNombre.split(/\s+/).every((palabra) => nombreBusqueda.includes(palabra)));
-      const coincideCedula = termDigitos.length > 0 && cedula.includes(termDigitos);
-      return coincideNombre || coincideCedula;
+    if (!user?.uid || (!contingencia && !consultaActiva)) return;
+    const pacientesRef = collection(db, "pacientes");
+    const origen = contingencia
+      ? pacientesRef
+      : query(pacientesRef, where("cedula", "in", consultaActiva.valores), limit(LIMITE_COINCIDENCIAS_TACTO));
+    let activo = true;
+    setPacientes([]); setCargandoLista(true); setErrorLista(""); setPaginaSolicitada(0);
+    const cancelar = onSnapshot(origen, { includeMetadataChanges: true }, snap => {
+      if (!activo) return;
+      if (snap.metadata?.fromCache || snap.metadata?.hasPendingWrites) {
+        setCargandoLista(false);
+        setErrorLista("Conexión sin confirmar; espera a que Firebase valide la búsqueda.");
+        return;
+      }
+      const candidatos = snap.docs.map(d => ({...d.data(), id:d.id}));
+      if (!contingencia && candidatos.length >= LIMITE_COINCIDENCIAS_TACTO) {
+        setPacientes([]);
+        setErrorLista("Hay demasiadas coincidencias. Pide a coordinación que revise el expediente antes de evaluar.");
+      } else {
+        setPacientes(contingencia ? candidatos : candidatos.filter(p => coincideCedulaTacto(p, consultaActiva)));
+        setErrorLista("");
+      }
+      setCargandoLista(false);
+    }, () => {
+      if (!activo) return;
+      setPacientes([]); setCargandoLista(false);
+      setErrorLista("No se pudo consultar la cédula. Comprueba conexión y acceso de tu hospital.");
     });
-  }, [pacientes, busqueda]);
+    return () => { activo = false; cancelar(); };
+  },[user?.uid, contingencia, consultaActiva]);
 
+  const pacientesFiltrados = useMemo(() =>
+    contingencia ? buscarPacientesParaTacto(pacientes, busqueda) : consultaActiva ? pacientes : [],
+    [pacientes, busqueda, contingencia, consultaActiva],
+  );
+  const { pagina, totalPaginas, registros } = paginaPacientesParaTacto(pacientesFiltrados, paginaSolicitada);
+  const cambiarBusqueda = valor => {
+    setBusqueda(valor); setErrorEntrada(""); setPaginaSolicitada(0);
+    if (!contingencia) {
+      setConsulta(null); setSeleccionado(null); setPacientes([]);
+      setCargandoLista(false); setErrorLista(""); setMensaje("");
+    }
+  };
+  const buscarPorCedula = e => {
+    e.preventDefault();
+    if (!user?.uid || guardando) return;
+    const preparada = prepararCedulaTacto(busqueda);
+    if (!preparada) {
+      setErrorEntrada("Escribe una cédula completa de 5 a 9 dígitos. Puedes incluir V o E.");
+      return;
+    }
+    setErrorEntrada(""); setErrorLista(""); setPacientes([]); setCargandoLista(true);
+    setMensaje(""); setSeleccionado(null); setConsulta({...preparada, uid:user.uid});
+  };
 
   const seleccionarPaciente = (paciente) => {
 
@@ -102,7 +137,7 @@ export default function Tacto() {
 
   const handleGuardar = async (e) => {
     e.preventDefault();
-    if (!seleccionado) return;
+    if (!seleccionado || errorLista || guardando || !pacientes.some(p => p.id === seleccionado.id)) return;
 
     setGuardando(true);
     setMensaje("");
@@ -144,13 +179,25 @@ export default function Tacto() {
           <div className="list-header-top">
             <div className="list-title">Buscar paciente</div>
             </div>
-          <input
-            className="search-input"
-            type="text"
-            placeholder="Nombre o cédula..."
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-          />
+          {contingencia ? (
+            <input className="search-input" type="search" aria-label="Buscar paciente por nombre o cédula"
+              placeholder="Nombre o cédula…" value={busqueda} onChange={e => cambiarBusqueda(e.target.value)} />
+          ) : (
+            <form onSubmit={buscarPorCedula}>
+              <label htmlFor="buscar-cedula-tacto">Cédula del paciente</label>
+              <div style={{display:"flex",alignItems:"center",gap:"0.5rem",flexWrap:"wrap"}}>
+                <input id="buscar-cedula-tacto" className="search-input" type="text" autoComplete="off"
+                  placeholder="Ej.: 12345678" value={busqueda} maxLength={24} disabled={guardando}
+                  onChange={e => cambiarBusqueda(e.target.value)} />
+                <button type="submit" className="badge-pill" disabled={cargandoLista || guardando}>Buscar</button>
+              </div>
+              {errorEntrada && <p role="alert">{errorEntrada}</p>}
+              {!consultaActiva && <p>Escribe la cédula completa. Puedes incluir V o E.</p>}
+              {consultaActiva && !cargandoLista && !errorLista && !registros.length && (
+                <p role="status">No hay coincidencias. Si la ficha acaba de registrarse, espera a que Recepción confirme la sincronización. Aquí aparecerá sin recargar.</p>
+              )}
+            </form>
+          )}
         </div>
 
         {/* Lista corta de resultados */}
@@ -165,15 +212,16 @@ export default function Tacto() {
               </tr>
             </thead>
             <tbody>
-              {pacientesFiltrados.map((p) => (
+              {(!errorLista || contingencia ? registros : []).map((p) => (
                 <tr key={p.id}>
-                  <td>{formatoNombre(p.nombreCompleto)}</td>
-                  <td>{formatoCedula(p.cedula)}</td>
+                  <td>{formatoNombre(p.nombreCompleto ?? p.nombre)}</td>
+                  <td>{tipoCedulaTacto(p) ? tipoCedulaTacto(p) + "-" : ""}{formatoCedula(p.cedula)}</td>
                   <td>{p.edad}</td>
                   <td>
                     <button
                       className="badge-pill"
                       type="button"
+                      disabled={guardando || !!errorLista}
                       onClick={() => seleccionarPaciente(p)}
                     >
                       Evaluar
@@ -182,7 +230,7 @@ export default function Tacto() {
                 </tr>
               ))}
 
-              {pacientesFiltrados.length === 0 && (
+              {contingencia && !cargandoLista && !errorLista && pacientesFiltrados.length === 0 && (
                 <tr>
                   <td colSpan={4}>No se encontraron pacientes.</td>
                 </tr>
@@ -190,13 +238,22 @@ export default function Tacto() {
             </tbody>
           </table>
         </div>
+        {totalPaginas > 1 && (
+          <nav aria-label="Páginas de pacientes" style={{display:"flex",gap:"0.75rem",alignItems:"center",flexWrap:"wrap",padding:"0.75rem"}}>
+            <button className="badge-pill" type="button" disabled={pagina === 0}
+              onClick={() => setPaginaSolicitada(pagina - 1)}>Anterior</button>
+            <span>Página {pagina + 1} de {totalPaginas} · {pacientesFiltrados.length} fichas</span>
+            <button className="badge-pill" type="button" disabled={pagina + 1 >= totalPaginas}
+              onClick={() => setPaginaSolicitada(pagina + 1)}>Siguiente</button>
+          </nav>
+        )}
       </div>
 
       {/* Formulario de evaluación */}
       {seleccionado && (
         <div className="form-card" style={{ marginTop: "1.2rem" }}>
           <h2 style={{ fontSize: "1rem", marginBottom: "0.4rem" }}>
-            Evaluación de: {formatoNombre(seleccionado.nombreCompleto)}
+            Evaluación de: {formatoNombre(seleccionado.nombreCompleto ?? seleccionado.nombre)}
           </h2>
           <p style={{ fontSize: "0.8rem", marginBottom: "0.9rem", color: "#526c7a" }}>
             C.I.: {formatoCedula(seleccionado.cedula)} • Edad: {seleccionado.edad} • Tel:{" "}
@@ -373,7 +430,7 @@ export default function Tacto() {
             <button
               type="submit"
               className="primary-btn"
-              disabled={guardando}
+              disabled={guardando || !!errorLista || !pacientes.some(p => p.id === seleccionado.id)}
               style={{ marginTop: "0.4rem" }}
             >
               {guardando ? "Guardando..." : "Guardar evaluación"}
