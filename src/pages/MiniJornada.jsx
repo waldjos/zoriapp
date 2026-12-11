@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { collection, getDocs, doc, updateDoc, query, where, onSnapshot, Timestamp } from "firebase/firestore";
 import { db } from "../firebase";
+import OpcionesEvaluacionTacto from "../components/OpcionesEvaluacionTacto.jsx";
 import ProsilodBanner from "../components/ProsilodBanner";
 import { useAuth } from "../context/AuthContext.jsx";
 import { formatoNombre, formatoCedula, nombreParaBusqueda } from "../utils/formatoPaciente";
@@ -296,173 +297,20 @@ export default function MiniJornada() {
 
       {/* Formulario de evaluación */}
       {seleccionado && (
-        <div className="form-card" style={{ marginTop: "1.2rem" }}>
-          <h2 style={{ fontSize: "1rem", marginBottom: "0.4rem" }}>
-            Evaluación de: {formatoNombre(seleccionado.nombreCompleto)}
-          </h2>
-          <p style={{ fontSize: "0.8rem", marginBottom: "0.9rem", color: "#526c7a" }}>
+        <div className="form-card zt-evaluacion">
+          <header className="zt-cabecera">
+            <span className="zt-cabecera__kicker">Evaluación clínica</span>
+            <h2>Evaluación de: {formatoNombre(seleccionado.nombreCompleto)}</h2>
+            <p>
             C.I.: {formatoCedula(seleccionado.cedula)} • Edad: {seleccionado.edad} • Tel: {seleccionado.telefono}
-          </p>
-
+            </p>
+          </header>
           <form onSubmit={handleGuardar} className="form-grid">
-            {/* Tamaño */}
-            <div>
-              <label>Tamaño</label>
-              <div className="form-row-inline">
-                {["I", "II", "III"].map((nivel) => (
-                  <label key={nivel} style={{ display: "flex", gap: "0.25rem" }}>
-                    <input
-                      type="radio"
-                      name="tamanio"
-                      value={nivel}
-                      checked={evaluacion.tamanio === nivel}
-                      onChange={() => handleChangeRadio("tamanio", nivel)}
-                    />
-                    <span>{nivel}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            {/* Características */}
-            <div>
-              <label>Características</label>
-              <div className="form-row-inline">
-                <label style={{ display: "flex", gap: "0.25rem" }}>
-                  <input
-                    type="checkbox"
-                    checked={evaluacion.fibroelastica}
-                    onChange={() => handleChangeCheck("fibroelastica")}
-                  />
-                  <span>Fibroelástica</span>
-                </label>
-                <label style={{ display: "flex", gap: "0.25rem" }}>
-                  <input
-                    type="checkbox"
-                    checked={evaluacion.aumentadaConsistencia}
-                    onChange={() => handleChangeCheck("aumentadaConsistencia")}
-                  />
-                  <span>Aumentada de consistencia</span>
-                </label>
-                <label style={{ display: "flex", gap: "0.25rem" }}>
-                  <input
-                    type="checkbox"
-                    checked={evaluacion.petrea}
-                    onChange={() => handleChangeCheck("petrea")}
-                  />
-                  <span>Pétrea</span>
-                </label>
-              </div>
-            </div>
-
-            {/* Bordes */}
-            <div>
-              <label>Bordes</label>
-              <div className="form-row-inline">
-                <label style={{ display: "flex", gap: "0.25rem" }}>
-                  <input
-                    type="radio"
-                    name="bordes"
-                    value="regulares"
-                    checked={evaluacion.bordes === "regulares"}
-                    onChange={() => handleChangeRadio("bordes", "regulares")}
-                  />
-                  <span>Regulares</span>
-                </label>
-                <label style={{ display: "flex", gap: "0.25rem" }}>
-                  <input
-                    type="radio"
-                    name="bordes"
-                    value="irregulares"
-                    checked={evaluacion.bordes === "irregulares"}
-                    onChange={() => handleChangeRadio("bordes", "irregulares")}
-                  />
-                  <span>Irregulares</span>
-                </label>
-              </div>
-            </div>
-
-            {/* Nódulos */}
-            <div>
-              <label>Nódulos</label>
-              <div className="form-row-inline">
-                <label style={{ display: "flex", gap: "0.25rem" }}>
-                  <input
-                    type="radio"
-                    name="nodulos"
-                    value="si"
-                    checked={evaluacion.nodulos === "si"}
-                    onChange={() => handleChangeRadio("nodulos", "si")}
-                  />
-                  <span>Sí</span>
-                </label>
-                <label style={{ display: "flex", gap: "0.25rem" }}>
-                  <input
-                    type="radio"
-                    name="nodulos"
-                    value="no"
-                    checked={evaluacion.nodulos === "no"}
-                    onChange={() => handleChangeRadio("nodulos", "no")}
-                  />
-                  <span>No</span>
-                </label>
-              </div>
-
-              {evaluacion.nodulos === "si" && (
-                <div style={{ marginTop: "0.4rem" }}>
-                  <label>Lado</label>
-                  <div className="form-row-inline">
-                    <label style={{ display: "flex", gap: "0.25rem" }}>
-                      <input
-                        type="radio"
-                        name="ladoNodulo"
-                        value="derecho"
-                        checked={evaluacion.ladoNodulo === "derecho"}
-                        onChange={() => handleChangeRadio("ladoNodulo", "derecho")}
-                      />
-                      <span>Derecho</span>
-                    </label>
-                    <label style={{ display: "flex", gap: "0.25rem" }}>
-                      <input
-                        type="radio"
-                        name="ladoNodulo"
-                        value="izquierdo"
-                        checked={evaluacion.ladoNodulo === "izquierdo"}
-                        onChange={() => handleChangeRadio("ladoNodulo", "izquierdo")}
-                      />
-                      <span>Izquierdo</span>
-                    </label>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Planos de clivaje */}
-            <div>
-              <label>Planos de clivaje</label>
-              <div className="form-row-inline">
-                <label style={{ display: "flex", gap: "0.25rem" }}>
-                  <input
-                    type="radio"
-                    name="planosClivaje"
-                    value="si"
-                    checked={evaluacion.planosClivaje === "si"}
-                    onChange={() => handleChangeRadio("planosClivaje", "si")}
-                  />
-                  <span>Sí</span>
-                </label>
-                <label style={{ display: "flex", gap: "0.25rem" }}>
-                  <input
-                    type="radio"
-                    name="planosClivaje"
-                    value="no"
-                    checked={evaluacion.planosClivaje === "no"}
-                    onChange={() => handleChangeRadio("planosClivaje", "no")}
-                  />
-                  <span>No</span>
-                </label>
-              </div>
-            </div>
+            <OpcionesEvaluacionTacto
+              evaluacion={evaluacion}
+              onRadio={handleChangeRadio}
+              onCheck={handleChangeCheck}
+            />
 
             {/* Mensajes */}
             {mensaje && (
@@ -474,7 +322,7 @@ export default function MiniJornada() {
             <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
               <button
                 type="submit"
-                className="primary-btn"
+                className="primary-btn zt-guardar"
                 disabled={guardando}
                 style={{ marginTop: "0.4rem" }}
               >
